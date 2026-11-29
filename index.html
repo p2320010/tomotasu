@@ -105,6 +105,52 @@
   </div>
 
   <script>
+    // iOS Safari 対策: Unity が生成する AudioContext を自動追跡し、
+    // 画面タッチ/クリックのたびに suspended / interrupted 状態から確実に resume() する
+    (function () {
+      var contexts = [];
+      window.__tomotasuAudioContexts = contexts;
+      function wrapAudioContext(Orig) {
+        if (!Orig || Orig.__tomotasuWrapped) return Orig;
+        function WrappedAudioContext() {
+          var ctx = new (Function.prototype.bind.apply(Orig, [null].concat(Array.prototype.slice.call(arguments))))();
+          contexts.push(ctx);
+          return ctx;
+        }
+        WrappedAudioContext.prototype = Orig.prototype;
+        WrappedAudioContext.__tomotasuWrapped = true;
+        return WrappedAudioContext;
+      }
+      if (window.AudioContext) window.AudioContext = wrapAudioContext(window.AudioContext);
+      if (window.webkitAudioContext) window.webkitAudioContext = wrapAudioContext(window.webkitAudioContext);
+
+      window.__tomotasuUnlockAudio = function () {
+        var resumedAny = false;
+        for (var i = 0; i < contexts.length; i++) {
+          var ctx = contexts[i];
+          if (ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
+            resumedAny = true;
+            try {
+              ctx.resume().then(function () {
+                if (window.__tomotasuUnityInst) {
+                  try { window.__tomotasuUnityInst.SendMessage("--- Managers ---", "OnUserGestureAudioUnlocked"); } catch (e) {}
+                }
+              }).catch(function () {});
+            } catch (e) {}
+          }
+        }
+        if (!resumedAny && window.__tomotasuNeedsUnlock && window.__tomotasuUnityInst) {
+          window.__tomotasuNeedsUnlock = false;
+          try { window.__tomotasuUnityInst.SendMessage("--- Managers ---", "OnUserGestureAudioUnlocked"); } catch (e) {}
+        }
+      };
+
+      window.__tomotasuNeedsUnlock = true;
+      ["touchstart", "touchend", "pointerdown", "mousedown", "click"].forEach(function (ev) {
+        window.addEventListener(ev, window.__tomotasuUnlockAudio, { passive: true, capture: true });
+      });
+    })();
+
     // ?alert=1 でショートカットから戻された瞬間、Unityロードを待たずに0.0秒で「・・・見たね？」を表示！
     (function () {
       var q = (window.location.search + "&" + window.location.hash).toLowerCase();
@@ -113,12 +159,7 @@
         var ls = document.getElementById("loading-screen");
         ls.classList.add("alert-mode");
         document.getElementById("loading-logo").textContent = "・・・見たね？";
-        document.getElementById("loading-sub").textContent = "タスク画面へ戻っています…";
-        try {
-          var a = new Audio("alert.wav");
-          a.volume = 0.9;
-          a.play().catch(function () {});
-        } catch (e) {}
+        document.getElementById("loading-sub").textContent = "画面をタップしてタスクへ戻ろう…";
       }
     })();
   </script>
@@ -147,6 +188,7 @@
         wasHidden = true;
       } else if (wasHidden && unityInst) {
         wasHidden = false;
+        window.__tomotasuNeedsUnlock = true;
         try {
           unityInst.SendMessage("--- Managers ---", "OnWebPageReturnedFromBackground");
         } catch (e) {}
@@ -157,6 +199,7 @@
       loadingFill.style.width = Math.round(progress * 100) + "%";
     }).then(function (instance) {
       unityInst = instance;
+      window.__tomotasuUnityInst = instance;
       loadingFill.style.width = "100%";
       setTimeout(function () {
         loadingScreen.classList.add("hidden");
