@@ -128,20 +128,35 @@
         var resumedAny = false;
         for (var i = 0; i < contexts.length; i++) {
           var ctx = contexts[i];
-          if (ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
-            resumedAny = true;
-            try {
+          if (!ctx) continue;
+          try {
+            // iOS Safari 決定打: 画面タップのたびに無音1サンプルを鳴らし、
+            // suspended / interrupted 状態からオーディオセッションを強制復帰させる
+            if (ctx.state !== "running" && typeof ctx.resume === "function") {
+              resumedAny = true;
               ctx.resume().then(function () {
                 if (window.__tomotasuUnityInst) {
                   try { window.__tomotasuUnityInst.SendMessage("--- Managers ---", "OnUserGestureAudioUnlocked"); } catch (e) {}
                 }
               }).catch(function () {});
-            } catch (e) {}
-          }
+            }
+            if (typeof ctx.createBuffer === "function" && typeof ctx.createBufferSource === "function") {
+              var silentBuf = ctx.createBuffer(1, 1, 22050);
+              var src = ctx.createBufferSource();
+              src.buffer = silentBuf;
+              src.connect(ctx.destination);
+              src.start(0);
+            }
+          } catch (e) {}
         }
-        if (!resumedAny && window.__tomotasuNeedsUnlock && window.__tomotasuUnityInst) {
-          window.__tomotasuNeedsUnlock = false;
-          try { window.__tomotasuUnityInst.SendMessage("--- Managers ---", "OnUserGestureAudioUnlocked"); } catch (e) {}
+        if (window.__tomotasuUnityInst) {
+          if (!resumedAny && window.__tomotasuNeedsUnlock) {
+            window.__tomotasuNeedsUnlock = false;
+            try { window.__tomotasuUnityInst.SendMessage("--- Managers ---", "OnUserGestureAudioUnlocked"); } catch (e) {}
+          } else {
+            // 画面のどこかをタップするたびに Unity 側でも無音チェック＆復帰を行う
+            try { window.__tomotasuUnityInst.SendMessage("--- Managers ---", "OnScreenTappedAudioCheck"); } catch (e) {}
+          }
         }
       };
 
@@ -178,7 +193,9 @@
       companyName: "DefaultCompany",
       productName: "ともたす",
       productVersion: "1.0",
-      matchWebGLToCanvasSize: true
+      matchWebGLToCanvasSize: true,
+      // iPhone の 3x Retina 解像度による GPU 過負荷・カクつきを防ぎ、動作を約4倍軽量化！
+      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 1.5)
     };
 
     var unityInst = null;
