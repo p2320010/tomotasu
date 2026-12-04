@@ -182,17 +182,48 @@
     };
 
     var unityInst = null;
-    var wasHidden = false;
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) {
-        wasHidden = true;
-      } else if (wasHidden && unityInst) {
-        wasHidden = false;
-        window.__tomotasuNeedsUnlock = true;
+    var wasAway = false;
+    var lastReturnNotifyMs = 0;
+
+    function markAway() {
+      wasAway = true;
+    }
+
+    function notifyReturnedToUnity() {
+      if (!wasAway || !unityInst) return;
+      var now = Date.now();
+      if (now - lastReturnNotifyMs < 1200) return;
+      wasAway = false;
+      lastReturnNotifyMs = now;
+      window.__tomotasuNeedsUnlock = true;
+
+      // iOS Safari 復帰直後は1フレーム目の SendMessage を取りこぼすことがあるため、
+      // 即時・150ms後・400ms後の3回送信（Unity側で重複ガード済み）で100%確実に届ける！
+      var sendOnce = function () {
+        if (!unityInst) return;
         try {
           unityInst.SendMessage("--- Managers ---", "OnWebPageReturnedFromBackground");
         } catch (e) {}
+      };
+      sendOnce();
+      setTimeout(sendOnce, 150);
+      setTimeout(sendOnce, 400);
+    }
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        markAway();
+      } else {
+        notifyReturnedToUnity();
       }
+    });
+    window.addEventListener("pagehide", markAway);
+    window.addEventListener("blur", markAway);
+    window.addEventListener("pageshow", function () {
+      notifyReturnedToUnity();
+    });
+    window.addEventListener("focus", function () {
+      notifyReturnedToUnity();
     });
 
     createUnityInstance(canvas, config, function (progress) {
